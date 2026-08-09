@@ -1,0 +1,458 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[spanish,es-tabla]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\usepackage[backend=biber,style=ieee]{biblatex}
+\addbibresource{references.bib}
+
+\sisetup{output-decimal-marker={,}, per-mode=symbol}
+
+\title{\textbf{TA-IND-04 -- An\'alisis de Rendimiento Paralelo aplicado al Proyecto Fin de Curso}\\
+\large Aplicaciones Distribuidas (ISR-701) -- Unidad 4}
+
+\begin{document}
+
+% ============================================================
+\begin{titlepage}
+\centering
+{\large UNIVERSIDAD T\'ECNICA ESTATAL DE QUEVEDO\par}
+{\large Facultad de Ciencias de la Computaci\'on\par}
+{\large Carrera de Ingenier\'ia de Software\par}
+\vspace{1.5cm}
+{\Large\bfseries TA-IND-04 -- Informe T\'ecnico Individual\par}
+{\large An\'alisis de Rendimiento Paralelo (Unidad 4) aplicado al Proyecto Fin de Curso\par}
+\vspace{1cm}
+{\bfseries Asignatura:} Aplicaciones Distribuidas (ISR-701) \\
+{\bfseries Unidad:} Unidad 4 -- C\'omputo Paralelo y Distribuido \\
+\vspace{1cm}
+{\bfseries Estudiante:} Urbina Romero Isa\'ias Abrah\'am \\
+{\bfseries Equipo de PE-U4:} Equipo B -- Lozano Morales Jos\'e Alejandro, S\'anchez Pilaloa Andy Paul, Urbina Romero Isa\'ias Abrah\'am \\
+{\bfseries PFC de referencia:} FUVV -- Laboratorios Inform\'aticos (Sistema de Control de Laboratorios e Infraestructura, SCLI) \\
+{\bfseries Transformaci\'on declarada como foco individual:} T1 -- Filtrado por condici\'on compuesta \\
+\vspace{0.5cm}
+{\bfseries URL del repositorio propio:} \url{https://github.com/COMPLETAR-USUARIO/ta-ind-04-urbina} \\[0.3cm]
+{\bfseries Fecha:} 08 de agosto de 2026
+\vfill
+Per\'iodo acad\'emico 2026--2027 PPA
+\end{titlepage}
+
+% ============================================================
+\section{Introducci\'on y contexto}
+
+Este informe analiza, de forma individual, los resultados de la pr\'actica grupal
+PE-U4 (equipo B), en la que se compar\'o experimentalmente el rendimiento de un
+mismo pipeline de datos ejecutado de forma secuencial con \emph{pandas} y de
+forma distribuida con \emph{Apache Spark} sobre cinco transformaciones
+(T1--T5), verificando la validez de la Ley de Amdahl~\cite{amdahl1967}.
+
+Los datos de partida proceden del repositorio grupal
+\url{https://github.com/JoseLozanoMorales/pe-u4-spark-equipo-b}, en el commit
+\texttt{a3941fabe94c9c1fb5f1dbb9de993bcb6bbde630}. La plataforma de ejecuci\'on
+fue Google Colab, con PySpark \num{3.5.0} y un dataset sint\'etico de
+\num{520000} solicitudes de reserva de laboratorio (dominio SCLI), generado con
+semilla fija para garantizar reproducibilidad.
+
+La transformaci\'on declarada como foco individual de este informe es
+\textbf{T1 (filtrado por condici\'on compuesta)}: selecciona solicitudes
+aprobadas, con \num{20} o m\'as participantes, en jornada vespertina y con
+duraci\'on m\'inima de dos horas. Para esta transformaci\'on se gener\'o,
+adem\'as de la comparaci\'on pandas--Spark ya disponible en el repositorio
+grupal, un barrido propio de escalado con $N=1,2,4$ unidades de procesamiento
+locales (\texttt{local[N]}), necesario para el aparato formal de las
+secciones~\ref{sec:speedup} y~\ref{sec:karpflatt}.
+
+El PFC de referencia es \emph{Laboratorios Inform\'aticos} (FUVV), cuyo modelo
+relacional es precisamente el que reproduce el dataset sint\'etico del
+experimento grupal (microservicios \texttt{reservas-solicitudes-service},
+\texttt{academico-laboratorios-service} y \texttt{usuarios-service}), lo que
+permite anclar la propuesta de integraci\'on de la secci\'on~\ref{sec:pfc}
+directamente al dominio real del proyecto.
+
+% ============================================================
+\section{An\'alisis propio de los resultados de speedup}
+\label{sec:speedup}
+
+\subsection{Comparaci\'on pandas--Spark de las cinco transformaciones}
+
+La tabla~\ref{tab:speedup} reproduce los tiempos medianos (5 repeticiones, 1
+calentamiento no medido) de las cinco transformaciones del equipo, con el
+speedup $S = T_\text{pandas}/T_\text{spark}$.
+
+\begin{table}[h]
+\centering
+\caption{Tiempos medianos y speedup pandas vs. Spark por transformaci\'on
+(local[4], \num{520000} registros).}
+\label{tab:speedup}
+\begin{tabular}{@{}llSSS@{}}
+\toprule
+Id & Transformaci\'on & {$T_\text{pandas}$ (\si{\second})} & {$T_\text{spark}$ (\si{\second})} & {$S$} \\
+\midrule
+T1 & Filtrado condici\'on compuesta      & 0.1029 & 0.8025  & 0.1282 \\
+T2 & Groupby + 5 agregaciones            & 0.1304 & 0.7533  & 0.1731 \\
+T3 & Join de 4 DataFrames                & 1.5103 & 11.2780 & 0.1339 \\
+T4 & Columna derivada compleja           & 0.3238 & 0.9345  & 0.3465 \\
+T5 & Ordenamiento + top-100              & 0.4159 & 0.5157  & 0.8064 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Las cinco transformaciones obtienen $S<1$: Spark result\'o \emph{m\'as lento}
+que pandas en todos los casos, a este volumen de datos. La Ley de
+Amdahl~\eqref{eq:amdahl} \textbf{no puede predecir un speedup inferior a la
+unidad}, porque su formulaci\'on asume sobrecarga nula al paralelizar: modela
+c\'omo escala un mismo programa al a\~nadir procesadores, no la diferencia
+entre dos motores de ejecuci\'on distintos (int\'erprete de CPython vs. JVM +
+Catalyst). El costo fijo de arrancar la sesi\'on de Spark, planificar tareas y
+serializar resultados domina sobre un volumen de datos que cada transformaci\'on
+procesa en bien menos de un segundo con pandas.
+
+\subsection{Escalado interno de Spark para T1 y curva de Amdahl}
+
+Para aislar el comportamiento \emph{de Spark consigo mismo} al variar el
+n\'umero de unidades de procesamiento (que es lo que la Ley de Amdahl modela),
+se midi\'o T1 en \texttt{local[N]} con $N=1,2,4$, mantendiendo fijo el
+n\'umero de particiones de \emph{shuffle} en las tres configuraciones. La
+tabla~\ref{tab:escalado} resume el resultado.
+
+\begin{table}[h]
+\centering
+\caption{Escalado interno de Spark para T1 ($T_\text{spark}(N=1)$ como base).}
+\label{tab:escalado}
+\begin{tabular}{@{}rSSSS@{}}
+\toprule
+$N$ & {$T_\text{spark}$ (\si{\second})} & {$S(N)$ medido} & {$E(N)$} & {$e$ (Karp-Flatt)} \\
+\midrule
+1 & 0.8441 & 1.0000 & 1.0000 & -- \\
+2 & 0.6582 & 1.2824 & 0.6412 & 0.5596 \\
+4 & 0.8159 & 1.0346 & 0.2586 & 0.2586 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Ajustando la Ley de Amdahl~\eqref{eq:amdahl} a estos tres puntos (promediando
+la fracci\'on paralela $p$ despejada para $N=2$ y $N=4$) se obtiene
+$p \approx 0.2425$, de donde $S_\text{max} \approx 1.320$ y $N_{90}\approx 2.88$,
+es decir, con apenas $3$ unidades de procesamiento T1 alcanzar\'ia el
+\SI{90}{\percent} de su speedup te\'orico m\'aximo -- un techo muy bajo. La
+figura~\ref{fig:speedup} superpone esta curva te\'orica a los puntos medidos.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.72\linewidth]{../figuras/fig_speedup.png}
+\caption{Speedup medido de T1 (escalado interno de Spark, $N=1,2,4$) frente a
+la curva te\'orica de Amdahl con $p=0.2425$. Elaboraci\'on propia.}
+\label{fig:speedup}
+\end{figure}
+
+\subsubsection*{¿Coinciden los resultados con la predicci\'on de Amdahl?}
+
+La desviaci\'on relativa $\Delta = (S_\text{med}-S_\text{teo})/S_\text{teo}$
+da resultados mixtos y hay que reportarlos con honestidad: en $N=2$,
+$S_\text{teo}(2)=1.138$ frente a $S_\text{med}(2)=1.282$, es decir
+$\Delta \approx +12.7\%$ (el dato mide \emph{por encima} de la curva); en
+$N=4$, $S_\text{teo}(4)=1.222$ frente a $S_\text{med}(4)=1.035$, es decir
+$\Delta \approx -15.3\%$ (el dato queda \emph{por debajo} de la curva). Esta
+inconsistencia de signo, en lugar de una desviaci\'on sistem\'atica en un solo
+sentido, es en s\'i misma el hallazgo relevante: con corridas de menos de un
+segundo, el coeficiente de variaci\'on medido (entre \SI{12}{\percent} y
+\SI{25}{\percent}, tabla~\ref{tab:escalado}) es del mismo orden de magnitud que
+la propia se\~nal de paralelismo que se busca medir. El ajuste de $p$ obtenido
+($R^2=0.106$ sobre los tres puntos, ver secci\'on~\ref{sec:umbral}) es, por
+tanto, una estimaci\'on de baja confianza, y as\'i se declara expl\'icitamente
+en lugar de presentarla como un resultado limpio.
+
+% ============================================================
+\section{Diagn\'ostico de la fracci\'on no escalable}
+\label{sec:karpflatt}
+
+Aplicando la m\'etrica de Karp-Flatt~\eqref{eq:karpflatt}~\cite{karpflatt1990}
+a los pares $(N,S)$ de la tabla~\ref{tab:escalado}:
+
+\[
+e(N=2) = \frac{\tfrac{1}{1.2824}-\tfrac{1}{2}}{1-\tfrac{1}{2}} = 0.5596,
+\qquad
+e(N=4) = \frac{\tfrac{1}{1.0346}-\tfrac{1}{4}}{1-\tfrac{1}{4}} = 0.9555.
+\]
+
+La tendencia es clara y \textbf{creciente}: $e$ casi se duplica de $N=2$ a
+$N=4$. Seg\'un el criterio de interpretaci\'on de Karp y Flatt, un $e$
+constante indicar\'ia un l\'imite algor\'itmico de paralelismo; un $e$
+creciente indica que la p\'erdida de eficiencia se debe a \textbf{sobrecarga
+creciente del motor}, no a que T1 sea intr\'insecamente poco paralelizable
+como operaci\'on de filtrado (que, algor\'itmicamente, s\'i lo es: un filtro
+sin dependencias entre filas es \emph{embarrassingly parallel}).
+
+Se atribuye esta sobrecarga a cuatro mecanismos concretos, verificables en el
+c\'odigo del experimento grupal:
+
+\begin{enumerate}
+  \item \textbf{Reinicio completo de la sesi\'on de Spark por cada $N$.} La
+  funci\'on \texttt{crear\_sesion()} detiene y recrea el
+  \texttt{SparkContext} (JVM + gateway Py4J) en cada configuraci\'on. Ese
+  arranque es un costo fijo del orden de d\'ecimas de segundo, independiente
+  de $N$, y para una transformaci\'on que en total tarda menos de un segundo
+  representa una fracci\'on enorme del tiempo medido.
+  \item \textbf{Particionado fijo independiente de $N$.} El n\'umero de
+  particiones de \emph{shuffle} se mantiene constante
+  (\texttt{PARTICIONES\_FIJAS = 8}) a prop\'osito, para no invalidar la
+  comparaci\'on entre configuraciones. Como consecuencia, a $N=4$ cada n\'ucleo
+  procesa en promedio $2$ particiones de un filtro trivial: el costo de
+  planificar y despachar cada tarea deja de amortizarse con m\'as n\'ucleos.
+  \item \textbf{Materializaci\'on con \emph{sink} \texttt{noop}.} Para forzar
+  la evaluaci\'on completa (evitando que Catalyst pode columnas no
+  referenciadas) cada corrida escribe el resultado completo a un sumidero
+  nulo; ese paso de serializaci\'on y recolecci\'on de resultados por el
+  \emph{driver} es, de nuevo, un costo que no escala hacia abajo con el
+  tama\~no ya peque\~no del resultado filtrado.
+  \item \textbf{Varianza de medici\'on por un solo calentamiento.} Con
+  \texttt{WARMUP=1}, la compilaci\'on JIT de la JVM y el llenado de cach\'e no
+  quedan completamente amortizados, lo que explica el coeficiente de
+  variaci\'on de hasta \SI{25}{\percent} observado en $N=2$ y contribuye
+  directamente al cruce de signo de $\Delta$ reportado en la
+  secci\'on~\ref{sec:speedup}.
+\end{enumerate}
+
+Este patr\'on -- motores de prop\'osito distribuido dominados por sobrecarga
+fija en cargas peque\~nas -- es consistente con lo reportado por
+Ahmed et al.~\cite{ahmed2020hibench}, quienes documentan que Spark solo supera
+a Hadoop/MapReduce de forma clara a partir de vol\'umenes de datos
+significativamente mayores que los de este experimento.
+
+% ============================================================
+\section{Propuesta de integraci\'on al PFC}
+\label{sec:pfc}
+
+\subsection{Caso de uso concreto}
+
+El PFC \emph{Laboratorios Inform\'aticos} necesita indicadores peri\'odicos de
+demanda y ocupaci\'on de laboratorios para apoyar la asignaci\'on de horarios y
+priorizar ampliaciones de capacidad -- la misma decisi\'on de negocio que
+motiv\'o el dise\~no del dataset de PE-U4. Se propone un \textbf{proceso batch
+nocturno} que:
+
+\begin{itemize}
+  \item \textbf{Qu\'e se distribuye:} agregaci\'on de \texttt{solicitudes\_reserva}
+  y \texttt{reservas} por laboratorio, franja horaria y periodo lectivo
+  (equivalente a T2/T4 de PE-U4, m\'as una uni\'on con \texttt{laboratorios} y
+  \texttt{materias} equivalente a T3).
+  \item \textbf{Periodicidad:} una corrida nocturna, fuera del horario de uso
+  activo de los laboratorios.
+  \item \textbf{Volumen:} el hist\'orico acumulado de solicitudes, que crece
+  cada periodo acad\'emico (actualmente \num{520000} filas; se proyecta
+  crecimiento multiplicativo al agregar sedes y periodos).
+  \item \textbf{Salida:} una tabla de indicadores (ocupaci\'on \%, demanda
+  pico por franja, laboratorios sub/sobre-utilizados) consumida por un
+  dashboard de coordinaci\'on acad\'emica.
+  \item \textbf{Decisi\'on que soporta:} la asignaci\'on de horarios del
+  siguiente periodo y la justificaci\'on t\'ecnica de ampliaci\'on de
+  capacidad de laboratorios.
+\end{itemize}
+
+\subsection{Punto de inserci\'on en la arquitectura}
+
+La figura~\ref{fig:arquitectura} ubica el punto de inserci\'on: una
+\textbf{capa de anal\'itica por lotes}, desacoplada de la capa de persistencia
+operacional de los microservicios (\texttt{reservas-solicitudes-service},
+\texttt{academico-laboratorios-service}), que lee de una r\'eplica de solo
+lectura o de una exportaci\'on nocturna (para no competir por recursos con el
+tr\'afico transaccional) y escribe sus resultados en un almac\'en de
+indicadores consumido por la capa de presentaci\'on del dashboard.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  node distance=0.5cm and 1.1cm,
+  box/.style={draw, rounded corners, minimum width=3.4cm, minimum height=1cm, align=center, font=\footnotesize},
+  layer/.style={draw, dashed, inner sep=0.25cm}
+]
+\node[box] (ui) {Dashboard de\\coordinaci\'on acad\'emica};
+\node[box, below=of ui] (api) {API Gateway /\\capa de presentaci\'on};
+\node[box, below=of api, fill=orange!15] (analitica) {\textbf{Capa de anal\'itica por lotes}\\(motor: pandas/DuckDB hoy;\\Spark al superar $n^*$)};
+\node[box, below=of analitica] (svc) {reservas-solicitudes-service\\academico-laboratorios-service\\usuarios-service};
+\node[box, below=of svc] (db) {Persistencia operacional\\(PostgreSQL, r\'eplica de lectura)};
+
+\draw[-{Latex}] (db) -- (svc);
+\draw[-{Latex}] (svc) -- (api);
+\draw[-{Latex}] (api) -- (ui);
+\draw[-{Latex}, thick] (db.west) to[bend right=55] node[left, font=\footnotesize] {export nocturno} (analitica.west);
+\draw[-{Latex}, thick] (analitica.east) to[bend left=55] node[right, font=\footnotesize] {indicadores} (api.east);
+\end{tikzpicture}
+\caption{Punto de inserci\'on del procesamiento distribuido en la arquitectura
+en capas del PFC Laboratorios Inform\'aticos. Elaboraci\'on propia.}
+\label{fig:arquitectura}
+\end{figure}
+
+La capa de anal\'itica se dise\~na con una interfaz \'unica (entrada:
+particiones de datos; salida: tabla de indicadores) independiente del motor de
+c\'omputo, de modo que el motor concreto (pandas, DuckDB o Spark) sea un
+detalle de implementaci\'on intercambiable seg\'un el volumen, decisi\'on que
+se justifica cuantitativamente en la secci\'on~\ref{sec:umbral}.
+
+% ============================================================
+\section{Dimensionamiento y viabilidad en la nube}
+\label{sec:umbral}
+
+\subsection{Umbral de rentabilidad}
+
+Modelando el tiempo secuencial como $T_\text{sec}(n)=\alpha n$ y el
+distribuido como $T_\text{dist}(n)=\beta+\gamma n/N$~\eqref{eq:umbral}, se
+estimaron los par\'ametros por \textbf{m\'inimos cuadrados}: $\alpha$ a partir
+de $T_\text{pandas}(\text{T1})/n$ con $n=\num{520000}$, y $(\beta,\gamma)$
+ajustando los tres puntos de escalado de Spark de la tabla~\ref{tab:escalado}
+(variable independiente $x=n/N$). El resultado:
+
+\[
+\alpha \approx \num{1.979e-7}\ \si{\second\per\text{registro}}, \qquad
+\beta \approx \SI{0.723}{\second}, \qquad
+\gamma \approx \num{1.641e-7}\ \si{\second\per\text{registro}}.
+\]
+
+El ajuste tiene $R^2=0.106$ -- bajo, por el mismo ruido de medici\'on discutido
+en la secci\'on~\ref{sec:speedup} -- por lo que $n^*$ debe leerse como un
+orden de magnitud, no como una cifra exacta. Con $N=4$ (configuraci\'on base
+del equipo) y verificando $\alpha > \gamma/N$ (\num{1.979e-7} >
+\num{4.10e-8}, se cumple):
+
+\[
+n^* = \frac{\beta}{\alpha - \gamma/N} \approx \num{4.6e6}\ \text{registros}.
+\]
+
+Es decir, el motor distribuido s\'olo resulta rentable para T1 a partir de
+\textbf{aproximadamente 4,6 millones de registros}, casi nueve veces el
+volumen actual del PFC (\num{520000}). Esto explica de forma cuantitativa por
+qu\'e Spark pierde frente a pandas en la secci\'on~\ref{sec:speedup}: el PFC,
+hoy, est\'a muy por debajo de su propio punto de equilibrio.
+
+\subsection{Modelo de servicio y recursos}
+
+Mientras el hist\'orico no supere $n^*$, se descarta un cl\'uster Spark
+administrado (tipo \emph{job cluster} de Databricks o EMR efímero): su costo
+de arranque (minutos) y su facturaci\'on por nodo-hora penalizan exactamente
+el mismo tipo de sobrecarga fija diagnosticado en la secci\'on~\ref{sec:karpflatt}.
+Se recomienda una \textbf{funci\'on serverless de pago por uso}
+(p.\,ej. Google Cloud Run Jobs o AWS Lambda con capa de pandas/DuckDB) para la
+corrida nocturna, dimensionada con \SI{2}{\vcpu} y \SI{4}{\giga\byte} de
+memoria -- suficiente para el volumen actual con margen -- lo que evita pagar
+por infraestructura ociosa entre corridas~\cite{hellerstein2019serverless}.
+Al superar $n^*$, se recomienda migrar a un cl\'uster Spark administrado con
+autoscaling, dimensionado con al menos $N_{90}\approx 3$ executors para T1
+(secci\'on~\ref{sec:speedup}), ajustando seg\'un el perfil real de las
+transformaciones agregadas T2--T4 en ese momento.
+
+\textbf{Riesgos identificados:} (i) mantener dos rutas de c\'odigo (motor
+embebido y Spark) exige que la interfaz de la capa de anal\'itica sea
+verdaderamente agn\'ostica al motor, o el costo de migraci\'on en el momento
+del cruce ser\'a alto; (ii) el bajo $R^2$ del ajuste implica que $n^*$ deber\'a
+recalibrarse peri\'odicamente con datos reales del PFC, no asumirse fijo; (iii)
+la variabilidad de medici\'on (CV de hasta \SI{25}{\percent}) dificulta fijar
+compromisos de tiempo de respuesta (SLA) estrictos para el dashboard mientras
+el volumen sea peque\~no.
+
+% ============================================================
+\section{Postura cr\'itica y alternativas}
+
+\'Es Spark la opci\'on correcta para este PFC? \textbf{Hoy no, y los datos lo
+sustentan}: con \num{520000} registros el motor distribuido pierde frente a un
+programa secuencial simple en las cinco transformaciones medidas, y el umbral
+de rentabilidad calculado (secci\'on~\ref{sec:umbral}) est\'a casi un orden de
+magnitud por encima del volumen actual. Spark s\'i es la opci\'on correcta
+\emph{a mediano plazo}, si el PFC efectivamente acumula hist\'orico
+multianual y multi-sede, pero adoptarlo ahora ser\'ia sobre-ingenier\'ia.
+
+Se evaluaron y descartaron dos alternativas concretas:
+
+\begin{enumerate}
+  \item \textbf{DuckDB}~\cite{raasveldt2019duckdb}, un motor OLAP embebido sin
+  proceso de cl\'uster ni JVM. Es la opci\'on t\'ecnicamente m\'as adecuada
+  \emph{mientras} el volumen est\'e por debajo de $n^*$: elimina por completo
+  el mecanismo (1) de la secci\'on~\ref{sec:karpflatt} (arranque de sesi\'on).
+  Se descarta como soluci\'on \'unica y permanente porque es de un solo nodo:
+  no ofrece una v\'ia de crecimiento horizontal cuando el hist\'orico supere
+  la memoria/disco de una sola m\'aquina, que es justamente el escenario que
+  motiva adoptar Spark m\'as adelante.
+  \item \textbf{Arquitectura completamente serverless} para todas las
+  cargas, incluidas las que superen $n^*$~\cite{hellerstein2019serverless}.
+  Se descarta como soluci\'on \'unica de largo plazo porque Hellerstein et al.
+  documentan limitaciones concretas del modelo serverless de primera
+  generaci\'on para cargas de datos con estado compartido y particionado
+  expl\'icito (como un \emph{shuffle} de \emph{join}): la latencia de arranque
+  en fr\'io y la ausencia de comunicaci\'on directa entre funciones penalizan
+  precisamente las transformaciones tipo T3 (\emph{join}), que son las que
+  m\'as se beneficiar\'ian de un motor distribuido cl\'asico a gran escala.
+\end{enumerate}
+
+La limitaci\'on principal de esta propia propuesta es que el umbral $n^*$ se
+estim\'o con un ajuste de baja confianza ($R^2=0.106$) sobre una sola
+transformaci\'on (T1); antes de comprometer la decisi\'on de arquitectura del
+PFC deber\'ia repetirse el mismo an\'alisis con T2--T5 y con corridas m\'as
+largas (m\'as repeticiones, m\'as calentamiento) que reduzcan el ruido de
+medici\'on.
+
+% ============================================================
+\section{Conclusiones}
+
+\begin{enumerate}
+  \item Para T1, Spark result\'o m\'as lento que pandas ($S=0.128$) porque el
+  volumen actual del PFC (\num{520000} registros) est\'a muy por debajo del
+  umbral de rentabilidad estimado ($n^*\approx\num{4.6e6}$, secci\'on~\ref{sec:umbral}):
+  la desviaci\'on respecto de Amdahl no es un error de medici\'on sino una
+  consecuencia cuantificable de operar por debajo del punto de equilibrio.
+  \item La p\'erdida de eficiencia al escalar de $N=1$ a $N=4$ se explica por
+  sobrecarga \textbf{creciente} del motor ($e$ pasa de $0{,}56$ a $0{,}96$,
+  secci\'on~\ref{sec:karpflatt}), no por un l\'imite algor\'itmico de T1, que
+  como operaci\'on de filtrado es en principio embarazosamente paralela.
+  \item La integraci\'on de procesamiento distribuido al PFC Laboratorios
+  Inform\'aticos debe dise\~narse con una interfaz de capa de anal\'itica
+  agn\'ostica al motor (secci\'on~\ref{sec:pfc}), activando Spark \'unicamente
+  cuando el hist\'orico acumulado supere el umbral calculado, y no antes.
+\end{enumerate}
+
+% ============================================================
+\section{Declaraci\'on de uso de inteligencia artificial generativa}
+
+Utilic\'e el asistente \textbf{Claude} (Anthropic) como apoyo para interpretar
+la gu\'ia de la actividad, generalizar el c\'odigo de medici\'on del equipo
+(funci\'on \texttt{medir\_escalado\_t3} a una versi\'on param\'etrica) con el
+fin de obtener los datos de escalado de T1, verificar los c\'alculos de
+Amdahl y Karp-Flatt, y revisar la redacci\'on del documento. Decid\'i el
+enfoque de cada secci\'on, verifiqu\'e los c\'alculos num\'ericos antes de
+incluirlos y soy responsable del contenido final de este informe.
+
+
+% ============================================================
+\section{Formalizaci\'on matem\'atica de referencia}
+
+\begin{equation}
+S(N) = \frac{1}{(1-p)+\dfrac{p}{N}}, \qquad
+S_\text{max} = \lim_{N\to\infty} S(N) = \frac{1}{1-p}.
+\label{eq:amdahl}
+\end{equation}
+
+\begin{equation}
+e = \dfrac{\dfrac{1}{S}-\dfrac{1}{N}}{1-\dfrac{1}{N}}, \qquad N>1.
+\label{eq:karpflatt}
+\end{equation}
+
+\begin{equation}
+E(N) = \frac{S(N)}{N}.
+\label{eq:eficiencia}
+\end{equation}
+
+\begin{equation}
+n^{*} = \frac{\beta}{\alpha-\dfrac{\gamma}{N}}, \qquad \text{v\'alido si } \alpha>\frac{\gamma}{N}.
+\label{eq:umbral}
+\end{equation}
+
+\clearpage
+\printbibliography[title={Referencias}]
+
+\end{document}

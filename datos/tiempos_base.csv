@@ -1,0 +1,16 @@
+# Copia de resultados/ del repositorio pe-u4-spark-equipo-b, commit a3941fabe94c9c1fb5f1dbb9de993bcb6bbde630
+# Tabla principal (T_pandas_s y T_spark_s son medianas de 5 repeticiones, config base local[4])
+TX,Descripcion,T_pandas_s,T_spark_s,Speedup,CV_pandas_pct,CV_spark_pct,Ganancia
+T1,Filtrado por condicion compuesta,0.102893,0.802504,0.1282,17.37,24.00,NO
+T2,Groupby + agregacion (5 funciones),0.130419,0.753264,0.1731,1.70,7.99,NO
+T3,Join de 4 DataFrames por UUID,1.510329,11.277967,0.1339,1.13,8.11,NO
+T4,Columna derivada compleja,0.323776,0.934518,0.3465,1.45,37.95,NO
+T5,Ordenamiento y top-100,0.415923,0.515745,0.8064,11.14,7.77,NO
+#
+# Escalado de T1 (transformacion declarada como foco), generado de forma individual
+# el 2026-08-08 ejecutando notebooks/EJECUTAR_EN_COLAB.ipynb del repo del equipo
+# hasta la celda 4, mas una celda propia que generaliza medir_escalado_t3 a T1.
+# N,T_spark_s,S_medido,Eficiencia,Karp_Flatt_e
+1,0.844107,1.0000,1.0000,
+2,0.658217,1.2824,0.6412,0.5596
+4,0.815912,1.0346,0.2586,0.9555
